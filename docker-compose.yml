@@ -1,10 +1,14 @@
 services:
   haptx:
-    image: gerardofj/haptx-linux:stable
+    # HAPTX_ROS_DISTRO (humble or jazzy, default jazzy) picks the image and
+    # what `docker compose build` builds. Set it in .env or before the command.
+    image: gerardofj/haptx-linux:${HAPTX_ROS_DISTRO:-jazzy}
     container_name: haptx
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        ROS_DISTRO: ${HAPTX_ROS_DISTRO:-jazzy}
 
     privileged: true
     network_mode: host
@@ -20,12 +24,21 @@ services:
       - ${XAUTH_DIR:-/run/user/1000/gdm}:/root/.xauth:ro
       - ./HaptXProject:/workspace
       - ./scripts:/usr/local/bin/scripts
+      - ./ros2:/ros2_ws/src:ro
 
     environment:
       DISPLAY: ${DISPLAY:-:1}
       XAUTHORITY: /root/.xauth/Xauthority
       WINEPREFIX: /root/.wine
       WINEDEBUG: ${WINEDEBUG:--all}
+      # ROS 2 (--ros): the same settings as the shell that starts the container,
+      # so its topics reach the host and the robot.
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+      ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}
+      ROS_AUTOMATIC_DISCOVERY_RANGE: ${ROS_AUTOMATIC_DISCOVERY_RANGE:-SUBNET}
+      # The bridge runs as this user, not root, so ROS 2 on the host can read its
+      # topics (see start_bridge in scripts/lib.sh). Your id: `id -u`.
+      HOST_UID: ${HOST_UID:-1000}
 
     deploy:
       resources:

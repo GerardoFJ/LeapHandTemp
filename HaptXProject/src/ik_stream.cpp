@@ -1,7 +1,7 @@
-// ik_stream: streams one or both gloves' finger joints (HaptX hand IK) to the
-// LEAP teleop over UDP. Nothing on the gloves is actuated.
+// ik_stream: streams one or both gloves' finger joints (HaptX hand IK) over
+// UDP. Nothing on the gloves is actuated.
 //
-//   gloves -> MocapSystem -> hand IK -> H2,L / H2,R  --UDP stream.port-->  leap_teleop*.py
+//   gloves -> MocapSystem -> hand IK -> H2,L / H2,R  --UDP stream.port-->  haptx_bridge (ROS 2), ...
 //
 // Options: --help. Settings come from the code's defaults, then the YAML file
 // (-c), then the command line:

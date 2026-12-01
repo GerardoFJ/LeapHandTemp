@@ -10,14 +10,14 @@ ik:
   legacy_blend: true    # AlternateHandIk: blend in the legacy solver
 
 stream:
-  host: 127.0.0.1       # where leap_teleop_tactile.py runs
+  host: 127.0.0.1       # where the receiver runs (haptx_bridge)
   port: 9871
   rate: 90              # frames per second, per glove
   table: true           # live table (false: the SDK log instead)
 
 feedback:
   enabled: true         # false: only stream, like ik_stream
-  port: 9873            # the forces from leap_teleop_tactile.py
+  port: 9873            # where the fingertip forces arrive (GFT / LFT)
   timeout_ms: 300       # no forces this long: deflate and release everything
   tactors: true         # fingertip tactors follow the force
   brakes: true          # a finger's brake engages on a hard press
@@ -27,4 +27,4 @@ feedback:
   engage_n: 1.5         # [N] the brake engages
   release_n: 0.8        # [N] the brake releases below this
   min_hold_ms: 120      # shortest time a brake stays engaged
-  ring: true            # the ring finger gets the pinky's force too
+  ring: true            # LFT forces only: the ring finger gets the pinky's force too

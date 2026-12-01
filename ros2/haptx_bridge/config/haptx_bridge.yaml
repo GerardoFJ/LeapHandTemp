@@ -1,0 +1,10 @@
+# Run in the HaptX container (start.sh --ros), hands and both ports come from
+# the glove program's settings (haptx.hand, stream.port, feedback.port), so
+# they always match it; these values are only used when the bridge runs on
+# its own (ros2 launch haptx_bridge haptx_bridge.launch.py).
+haptx_bridge:
+  ros__parameters:
+    hands: both                 # left | right | both
+    stream_port: 9871           # glove frames from ik_stream / ik_stream_feedback (stream.port)
+    feedback_host: 127.0.0.1    # where ik_stream_feedback runs
+    feedback_port: 9873         # its feedback.port

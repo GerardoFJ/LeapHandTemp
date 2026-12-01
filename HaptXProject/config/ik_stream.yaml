@@ -10,7 +10,7 @@ ik:
   legacy_blend: true    # AlternateHandIk: blend in the legacy solver
 
 stream:
-  host: 127.0.0.1       # where leap_teleop runs
+  host: 127.0.0.1       # where the receiver runs (haptx_bridge)
   port: 9871
   rate: 90              # frames per second, per glove
   table: true           # live table (false: the SDK log instead)

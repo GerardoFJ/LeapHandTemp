@@ -22,16 +22,18 @@
 #include <thread>
 #include <vector>
 
-// Renders on the gloves what the LEAP Hands feel. leap_teleop_tactile.py sends,
-// per LEAP Hand, its fingertip forces estimated from the motor currents:
-//   LFT,<hand L|R>,<seq>,<thumb>,<index>,<middle>,<ring>     [N]
+// Renders fingertip forces on the gloves. They arrive on feedback.port, one
+// datagram per reading and glove, in either of two forms:
+//   GFT,<hand L|R>,<seq>,<thumb>,<index>,<middle>,<ring>,<pinky>   [N]  one per glove finger
+//                                                                     (haptx_bridge, ROS 2)
+//   LFT,<hand L|R>,<seq>,<thumb>,<index>,<middle>,<ring>           [N]  a four-finger robot hand
+//       whose ring finger follows your pinky: that force goes to the pinky, and to the ring
+//       as well (it closes with the pinky) unless ring is false
 // Per glove finger, from its force F:
 //   tactors  the fingertip (*_DISTAL) tactors rise from their minimum height at
 //            touch_n to tactor_scale x their maximum at full_n, linearly
 //   brake    engages at engage_n, releases below release_n (after min_hold_ms)
-// Your pinky drives the LEAP's ring finger, so that force goes to the pinky, and
-// to the ring as well (it closes with the pinky) unless ring is false.
-// No forces for timeout_ms (the LEAP script stopped or crashed): every tactor
+// No forces for timeout_ms (the sender stopped or crashed): every tactor
 // deflates and every brake releases, so no finger stays locked.
 
 constexpr int LEAP_FINGERS = 4;  // thumb, index, middle, ring
@@ -62,7 +64,7 @@ struct FeedbackConfig {
     o.add("feedback.engage_n", engage_n, "Force that engages a finger's brake [N]");
     o.add("feedback.release_n", release_n, "Force below which the brake releases [N]");
     o.add("feedback.min_hold_ms", min_hold_ms, "Shortest time a brake stays engaged [ms]");
-    o.add("feedback.ring", ring, "Give the glove's ring finger the pinky's force too");
+    o.add("feedback.ring", ring, "LFT forces: give the glove's ring finger the pinky's force too");
   }
 
   int process_options() {
@@ -97,7 +99,7 @@ struct FeedbackConfig {
       printf("No feedback: nothing on the gloves is actuated.\n");
       return;
     }
-    printf("Forces from leap_teleop_tactile.py on UDP %d.\n", port);
+    printf("Fingertip forces (GFT / LFT) on UDP %d.\n", port);
     if (tactors) {
       printf("  tactors: %.2f N -> nothing, %.2f N -> %.0f%% of full height\n", touch_n, full_n,
              tactor_scale * 100.0f);
@@ -206,9 +208,15 @@ inline void listActuators(const Peripheral& peripheral, RelativeDirection side) 
 // The forces
 // ---------------------------------------------------------------------------
 
-// Parses "LFT,<L|R>,<seq>,<thumb>,<index>,<middle>,<ring>".
-inline bool parseForces(const char* text, char* letter, std::array<float, LEAP_FINGERS>* forces) {
-  if (std::strncmp(text, "LFT,", 4) != 0 || text[4] == '\0' || text[5] != ',') {
+// Parses a GFT or LFT message (see the top of this file) into one force per
+// glove finger. ring: LFT only, the ring finger also gets the pinky's force.
+inline bool parseForces(const char* text, bool ring, char* letter,
+                        std::array<float, F_LAST>* forces) {
+  const bool per_glove_finger = std::strncmp(text, "GFT,", 4) == 0;
+  if (!per_glove_finger && std::strncmp(text, "LFT,", 4) != 0) {
+    return false;
+  }
+  if (text[4] == '\0' || text[5] != ',') {
     return false;
   }
   *letter = text[4];
@@ -218,16 +226,29 @@ inline bool parseForces(const char* text, char* letter, std::array<float, LEAP_F
   if (end == text + 6) {
     return false;
   }
+
+  float values[F_LAST] = {};
+  const int count = per_glove_finger ? F_LAST : LEAP_FINGERS;
   const char* p = end;
-  for (float& force : *forces) {
+  for (int i = 0; i < count; i++) {
     if (*p != ',') {
       return false;
     }
-    force = std::strtof(p + 1, &end);
+    values[i] = std::strtof(p + 1, &end);
     if (end == p + 1) {
       return false;
     }
     p = end;
+  }
+
+  if (per_glove_finger) {
+    std::copy(values, values + F_LAST, forces->begin());
+  } else {
+    (*forces)[F_THUMB] = values[0];
+    (*forces)[F_INDEX] = values[1];
+    (*forces)[F_MIDDLE] = values[2];
+    (*forces)[F_PINKY] = values[3];  // the robot's ring finger follows your pinky
+    (*forces)[F_RING] = ring ? values[3] : 0.0f;
   }
   return true;
 }
@@ -239,7 +260,7 @@ struct HandFeedback {
   std::array<std::vector<TipTactor>, F_LAST> tips;
   std::vector<Brake> brakes;
 
-  std::array<float, LEAP_FINGERS> leap_force = {};  // N, as received
+  std::array<float, F_LAST> received_force = {};    // N per glove finger, newest message
   Clock::time_point last_received = {};
   unsigned long received = 0;
   unsigned long received_then = 0;
@@ -337,8 +358,8 @@ class GloveFeedback {
   void receive(Clock::time_point now) {
     while (const char* text = receiver_.receive()) {
       char letter = 0;
-      std::array<float, LEAP_FINGERS> forces = {};
-      if (!parseForces(text, &letter, &forces)) {
+      std::array<float, F_LAST> forces = {};
+      if (!parseForces(text, config_.ring, &letter, &forces)) {
         bad_++;
         continue;
       }
@@ -349,13 +370,13 @@ class GloveFeedback {
         }
       }
       if (hand == nullptr) {
-        other_hand_++;  // a LEAP Hand whose glove is not in use
+        other_hand_++;  // forces for a glove that is not in use
         continue;
       }
       for (float& f : forces) {
         f = std::isfinite(f) ? std::max(0.0f, std::min(50.0f, f)) : 0.0f;
       }
-      hand->leap_force = forces;
+      hand->received_force = forces;
       hand->last_received = now;
       hand->received++;
     }
@@ -366,11 +387,7 @@ class GloveFeedback {
     h.fresh = now - h.last_received <= std::chrono::milliseconds(config_.timeout_ms);
     h.force = {};
     if (h.fresh) {
-      h.force[F_THUMB] = h.leap_force[0];
-      h.force[F_INDEX] = h.leap_force[1];
-      h.force[F_MIDDLE] = h.leap_force[2];
-      h.force[F_PINKY] = h.leap_force[3];  // the pinky drives the LEAP's ring finger
-      h.force[F_RING] = config_.ring ? h.leap_force[3] : 0.0f;
+      h.force = h.received_force;
     }
     const auto min_hold = std::chrono::milliseconds(config_.min_hold_ms);
     for (unsigned int finger = 0; finger < F_LAST; finger++) {

@@ -14,7 +14,7 @@ struct StreamConfig {
   bool table = true;
 
   void register_options(Options& o) {
-    o.add("stream.host", host, "Receiver host (where leap_teleop runs)");
+    o.add("stream.host", host, "Receiver host (where haptx_bridge runs)");
     o.add("stream.port", port, "Receiver UDP port");
     o.add("stream.rate", rate_hz, "Frames per second, per glove [Hz]");
     o.add("stream.table", table, "Live table in the terminal (false: the SDK log instead)");

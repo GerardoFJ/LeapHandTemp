@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""
+haptx: runs the HaptX container as set in haptx.yaml.
+
+    ./haptx                          run (same as ./haptx run)
+    ./haptx run [key=value ...]      run, with some settings changed for this run only
+    ./haptx show [key=value ...]     print what would run, run nothing
+    ./haptx build                    build the image of docker.ros_distro
+    ./haptx pull                     pull it from Docker Hub
+    ./haptx -c other.yaml run        another settings file
+
+key=value is either a haptx.yaml setting (docker.ros_distro=humble,
+run.program=ik_stream) or a setting of the glove program (feedback.engage_n=1.0,
+haptx.hand=right), which goes to it on its command line:
+
+    ./haptx run haptx.hand=right feedback.brakes=false
+"""
+
+import argparse
+import os
+import shlex
+import sys
+
+try:
+    import yaml
+except ImportError:
+    sys.exit("haptx needs PyYAML: sudo apt install python3-yaml")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SECTIONS = ("docker", "run", "ros")       # haptx.yaml; any other key goes to the program
+DISTROS = ("humble", "jazzy")
+PROGRAMS = ("ik_stream", "ik_stream_feedback")
+
+
+def fail(message):
+    sys.exit(f"haptx: {message}")
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            settings = yaml.safe_load(f) or {}
+    except OSError as e:
+        fail(f"cannot read {path}: {e}")
+    except yaml.YAMLError as e:
+        fail(f"{path} is not valid YAML: {e}")
+    for section in SECTIONS:
+        if not isinstance(settings.get(section), dict):
+            fail(f"{path} has no '{section}:' section")
+    return settings
+
+
+def apply_overrides(settings, overrides):
+    """key=value pairs: haptx.yaml settings are changed in place; the rest are
+    returned as the program's command-line arguments."""
+    program_args = []
+    for item in overrides:
+        if "=" not in item:
+            fail(f"'{item}' is not key=value")
+        key, text = item.split("=", 1)
+        section, _, name = key.partition(".")
+        if section in SECTIONS:
+            if name not in settings[section]:
+                fail(f"unknown setting '{key}' (see haptx.yaml)")
+            settings[section][name] = yaml.safe_load(text) if text else ""
+        else:
+            program_args += [f"--{key}", text]
+    return program_args
+
+
+def auto(value, fallback):
+    return fallback if value in (None, "", "auto") else value
+
+
+def flag(value, name):
+    if not isinstance(value, bool):
+        fail(f"{name} must be true or false, got '{value}'")
+    return value
+
+
+def environment(settings):
+    """The variables docker-compose.yml reads."""
+    docker, ros = settings["docker"], settings["ros"]
+    uid = str(auto(docker["host_uid"], os.getuid()))
+
+    distro = docker["ros_distro"]
+    if distro not in DISTROS:
+        fail(f"docker.ros_distro must be {' or '.join(DISTROS)}, got '{distro}'")
+
+    xauthority = os.environ.get("XAUTHORITY", "")
+    xauth_default = (os.path.dirname(xauthority)
+                     if os.path.basename(xauthority) == "Xauthority"
+                     else f"/run/user/{os.getuid()}/gdm")
+
+    localhost_only = ros["localhost_only"]
+    if localhost_only in (None, "", "auto"):
+        localhost_only = os.environ.get("ROS_LOCALHOST_ONLY", "0") == "1"
+    localhost_only = flag(localhost_only, "ros.localhost_only")
+
+    return {
+        "HAPTX_ROS_DISTRO": distro,
+        "DISPLAY": str(auto(docker["display"], os.environ.get("DISPLAY") or ":1")),
+        "XAUTH_DIR": str(auto(docker["xauth_dir"], xauth_default)),
+        "HOST_UID": uid,
+        "ROS_DOMAIN_ID": str(auto(ros["domain_id"], os.environ.get("ROS_DOMAIN_ID") or 0)),
+        "ROS_LOCALHOST_ONLY": "1" if localhost_only else "0",
+        "ROS_AUTOMATIC_DISCOVERY_RANGE": "LOCALHOST" if localhost_only else "SUBNET",
+    }
+
+
+def start_args(settings, program_args):
+    """start.sh's arguments (START_ARGS)."""
+    run = settings["run"]
+    args = []
+    if flag(run["compile"], "run.compile"):
+        args.append("--compile")
+    if flag(run["dashboard"], "run.dashboard"):
+        args.append("--dashboard")
+    if not flag(run["bind"], "run.bind"):
+        args.append("--no-bind")
+    if flag(run["ros"], "run.ros"):
+        args.append("--ros")
+
+    program = run["program"]
+    if program in (None, "", "none"):
+        if program_args:
+            fail(f"program settings given ({' '.join(program_args)}) but run.program is none")
+        return args
+    if program not in PROGRAMS:
+        fail(f"run.program must be {', '.join(PROGRAMS)} or none, got '{program}'")
+
+    config = auto(run["config"], f"{program}.yaml")
+    if not os.path.isfile(os.path.join(HERE, "HaptXProject", "config", config)):
+        fail(f"run.config: no HaptXProject/config/{config}")
+    # HaptXProject is /workspace in the container; the path must be absolute there.
+    program_args = ["-c", f"/workspace/config/{config}"] + program_args
+    return args + ["--run", program, "--run-config", shlex.join(program_args)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-c", "--config", default=os.path.join(HERE, "haptx.yaml"),
+                        help="settings file (default: haptx.yaml next to this script)")
+    parser.add_argument("command", nargs="?", default="run",
+                        choices=["run", "show", "build", "pull"])
+    parser.add_argument("overrides", nargs="*", metavar="key=value")
+    args = parser.parse_args()
+
+    settings = load(args.config)
+    program_args = apply_overrides(settings, args.overrides)
+    env = environment(settings)
+
+    if args.command in ("build", "pull"):
+        command = ["docker", "compose", args.command]
+    else:
+        env["START_ARGS"] = shlex.join(start_args(settings, program_args))
+        command = ["docker", "compose", "run", "--rm", "haptx"]
+
+    if args.command == "show":
+        for name, value in env.items():
+            print(f"{name}={value}")
+        print(" ".join(command))
+        return
+
+    os.chdir(HERE)                                   # docker-compose.yml is here
+    os.execvpe(command[0], command, {**os.environ, **env})
+
+
+if __name__ == "__main__":
+    main()

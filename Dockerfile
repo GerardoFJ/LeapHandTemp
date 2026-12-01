@@ -1,13 +1,20 @@
 # Initial Arguments
-ARG WINE_VERSION=11.16~noble-1
+# ROS_DISTRO picks the image: humble (Ubuntu 22.04) or jazzy (Ubuntu 24.04).
+ARG ROS_DISTRO=jazzy
+ARG WINE_VERSION=11.16
 ARG WINE_TAG=wine-11.16
 ARG WINE_REPO=GerardoFJ/wine
 ARG WINE_BRANCH=haptx-usb
 
+# The Ubuntu each ROS 2 distribution is released for.
+FROM ubuntu:22.04 AS base-humble
+FROM ubuntu:24.04 AS base-jazzy
+
 # ---------------------------------------------------------------------------
-# Build the patched USB modules from the Wine fork (WINE_REPO@WINE_BRANCH).
+# Build the patched USB modules from the Wine fork (WINE_REPO@WINE_BRANCH),
+# on the same Ubuntu as the final image (the .so links against its libraries).
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04 AS wineusb
+FROM base-${ROS_DISTRO} AS wineusb
 
 ARG WINE_TAG
 ARG WINE_REPO
@@ -56,7 +63,8 @@ RUN mkdir -p /out/pe /out/unix \
 
 # ---------------------------------------------------------------------------
 # Fetch the MSVC toolchain.
-# MSVC, run under Wine by msvc-wine.
+# MSVC, run under Wine by msvc-wine. Only downloads files, so both images
+# share this stage.
 # ---------------------------------------------------------------------------
 FROM ubuntu:24.04 AS msvc
 
@@ -76,8 +84,9 @@ RUN python3 /opt/msvc-wine/vsdownload.py --accept-license ${MSVC_PACKAGES} --des
 # ---------------------------------------------------------------------------
 # Install wine stable .
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04
+FROM base-${ROS_DISTRO}
 
+ARG ROS_DISTRO
 ARG WINE_VERSION
 ARG WINE_TAG
 ARG DEBIAN_FRONTEND=noninteractive
@@ -86,15 +95,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         wget ca-certificates gnupg \
     && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /etc/apt/keyrings \
+# WineHQ packages per Ubuntu release (noble, jammy), named <version>~<release>-1.
+RUN . /etc/os-release \
+    && mkdir -p /etc/apt/keyrings \
     && wget -O - https://dl.winehq.org/wine-builds/winehq.key \
        | gpg --dearmor -o /etc/apt/keyrings/winehq-archive.key \
     && dpkg --add-architecture i386 \
     && wget -NP /etc/apt/sources.list.d/ \
-       https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
+       "https://dl.winehq.org/wine-builds/ubuntu/dists/${VERSION_CODENAME}/winehq-${VERSION_CODENAME}.sources"
 
-RUN apt-get update && apt-get install -y --install-recommends \
-        "winehq-staging=${WINE_VERSION}" \
+# Every Wine package pinned, or apt pairs winehq-staging with a newer wine-staging.
+RUN . /etc/os-release \
+    && v="${WINE_VERSION}~${VERSION_CODENAME}-1" \
+    && apt-get update && apt-get install -y --install-recommends \
+        "winehq-staging=$v" "wine-staging=$v" "wine-staging-amd64=$v" "wine-staging-i386:i386=$v" \
     && rm -rf /var/lib/apt/lists/*
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -143,5 +157,26 @@ RUN --mount=type=bind,source=sdk/haptx-prefix.tar.gz,target=/tmp/prefix.tar.gz \
  && test -f "/root/.wine/drive_c/Program Files/HaptX/SDK/Tools/HaptxDashboard/HaptxDashboard.exe" \
  && test -f "/root/.wine/drive_c/ProgramData/HaptX/SDK/username.txt" \
  && echo "prefix unpacked, $(du -sh /root/.wine | cut -f1), user $(cat '/root/.wine/drive_c/ProgramData/HaptX/SDK/username.txt')"
+
+# ---------------------------------------------------------------------------
+# ROS 2 (ROS_DISTRO), for haptx_bridge (ros2/, built at start by start.sh --ros).
+# Last, so adding it does not rebuild Wine, MSVC or the SDK prefix.
+# ---------------------------------------------------------------------------
+RUN . /etc/os-release \
+ && apt-get update && apt-get install -y --no-install-recommends curl \
+ && ROS_APT_SOURCE_VERSION="$(curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest \
+        | grep -F '"tag_name"' | awk -F'"' '{print $4}')" \
+ && test -n "$ROS_APT_SOURCE_VERSION" \
+ && curl -fsSL -o /tmp/ros2-apt-source.deb \
+        "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.${VERSION_CODENAME}_all.deb" \
+ && apt-get install -y /tmp/ros2-apt-source.deb \
+ && rm /tmp/ros2-apt-source.deb \
+ && apt-get update && apt-get install -y --no-install-recommends \
+        "ros-${ROS_DISTRO}-ros-base" python3-colcon-common-extensions build-essential python3-dev \
+ && rm -rf /var/lib/apt/lists/* \
+ && test -f "/opt/ros/${ROS_DISTRO}/setup.bash" \
+ && echo "ROS 2 ${ROS_DISTRO} ready on Ubuntu ${VERSION_ID}"
+
+ENV ROS_DISTRO=${ROS_DISTRO}
 
 CMD ["sleep", "infinity"]

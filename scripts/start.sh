@@ -4,13 +4,15 @@
 # - Compile project
 # - Run dashboard
 # - Run Project codes
+# - Run the ROS 2 bridge (haptx_bridge) next to them
 #
-# Usage: start.sh [--compile] [--dashboard] [--no-bind] [--run "Program to run"] [--run-config '--params'] [--kill] [--help]
-# 
+# Usage: start.sh [--compile] [--dashboard] [--no-bind] [--run "Program to run"] [--run-config '--params']
+#                 [--ros] [--ros-config '-p name:=value'] [--kill] [--help]
+#
 # If you want to run this with docker compose send the START_ARGS variable with the args.
 #
 # Example:
-# START_ARGS="--compile --dashboard --no-bind --run test --run-config '--help' " docker compose up 
+# START_ARGS="--compile --dashboard --ros --run ik_stream_feedback --run-config '-c /workspace/config/ik_stream_feedback.yaml'" docker compose run --rm haptx
 #
 
 set -u
@@ -24,6 +26,8 @@ KILLSESSION=0
 DASHBOARD=0
 SLEEP=0
 CODE_CONFIG=""
+ROS=0
+ROS_CONFIG=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -32,8 +36,10 @@ while [ $# -gt 0 ]; do
         --no-bind)    BIND=1; shift;;
         --run)        RUN_CODE="$2"; shift 2;;
         --run-config) CODE_CONFIG="$2"; shift 2;;
+        --ros)        ROS=1; shift;;
+        --ros-config) ROS_CONFIG="$2"; shift 2;;
         --kill)       KILLSESSION=1; shift;;
-        -h|--help)    sed -n '2,14p' "$0"; exit 0 ;;
+        -h|--help)    sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -74,6 +80,18 @@ elif [ "$COMPILE" != "1" ]; then
 
 fi
 
+if [ "$ROS" = "1" ]; then
+  echo "Building the ROS 2 bridge"
+  build_ros || exit 1
+  # hands and ports from the glove program's settings, so both sides agree
+  BRIDGE_ARGS="$(python3 "$SCRIPT_DIR/bridge_params.py" "$CODE_CONFIG")" || exit 1
+  start_bridge "$BRIDGE_ARGS $ROS_CONFIG" || exit 1
+  trap stop_bridge EXIT        # however the script ends, the bridge stops with it
+  if [ "$RUN_CODE" = "" ]; then
+      SLEEP=1
+  fi
+fi
+
 if [ "$RUN_CODE" != "" ]; then
   if [ "$BIND" = "0" ]; then
       bindevices
@@ -95,7 +113,7 @@ fi
 
 
 if [ "$SLEEP" = "1" ]; then
-  if [ "$DASHBOARD" != "1" ]; then
+  if [ "$DASHBOARD" != "1" ] && [ "$ROS" != "1" ]; then
     echo "No arguments passed keeping docker session, if you want to see options please send -h"
   fi
   echo "Press Ctrl + C to stop the container"

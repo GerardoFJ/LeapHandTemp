@@ -1,0 +1,24 @@
+# How ./haptx runs the HaptX container. Change a value here, or for one run
+# only on the command line: ./haptx run docker.ros_distro=humble run.compile=false
+#
+# The glove program's own settings (tactors, brakes, ports...) are in the file
+# named by run.config, in HaptXProject/config/.
+
+docker:
+  ros_distro: jazzy       # humble (Ubuntu 22.04) | jazzy (Ubuntu 24.04): picks the image
+  display: auto           # the Dashboard's X display; auto: $DISPLAY, else :1
+  xauth_dir: auto         # folder holding the X cookie file "Xauthority";
+                          #   auto: the folder of $XAUTHORITY, else /run/user/<uid>/gdm
+  host_uid: auto          # user the ROS bridge runs as; auto: yours (id -u)
+
+run:
+  compile: true           # build HaptXProject first
+  dashboard: true         # start the HaptX Dashboard
+  bind: true              # bind the USB devices (false: they are bound already)
+  program: ik_stream_feedback   # ik_stream | ik_stream_feedback | none (Dashboard only)
+  config: auto            # its settings, in HaptXProject/config/; auto: <program>.yaml
+  ros: true               # start the ROS 2 bridge (topics /haptx/...)
+
+ros:
+  domain_id: auto         # auto: $ROS_DOMAIN_ID of your shell, else 0
+  localhost_only: auto    # true: ROS 2 only on this PC; auto: $ROS_LOCALHOST_ONLY of your shell

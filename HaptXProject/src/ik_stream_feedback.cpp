@@ -1,10 +1,10 @@
 // ik_stream_feedback: ik_stream with the loop closed. Streams one or both
-// gloves' finger joints to the LEAP teleop, and renders what the LEAP Hands
-// feel back on the gloves: fingertip tactors in proportion to the force, and
-// the brakes once a finger presses hard (see libs/feedback/feedback.hpp).
+// gloves' finger joints, and renders fingertip forces received back on the
+// gloves: fingertip tactors in proportion to the force, and the brakes once a
+// finger presses hard (see libs/feedback/feedback.hpp).
 //
-//   gloves -> MocapSystem -> hand IK -> H2,L / H2,R  --UDP stream.port-->    leap_teleop_tactile.py
-//   gloves <- tactors + brakes <- LFT,L / LFT,R      <--UDP feedback.port--  (force from the LEAP currents)
+//   gloves -> MocapSystem -> hand IK -> H2,L / H2,R    --UDP stream.port-->    haptx_bridge (ROS 2), ...
+//   gloves <- tactors + brakes <- GFT/LFT,L / GFT/LFT,R <--UDP feedback.port--
 //
 // Options: --help. Settings come from the code's defaults, then the YAML file
 // (-c), then the command line:
