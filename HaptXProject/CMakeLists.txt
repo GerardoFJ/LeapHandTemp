@@ -9,7 +9,7 @@ FetchContent_Declare(yaml-cpp GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.
 FetchContent_MakeAvailable(cli11 yaml-cpp)
 
 add_library(options INTERFACE)
-target_include_directories(options INTERFACE libs)
+target_include_directories(options INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/libs)
 target_link_libraries(options INTERFACE CLI11::CLI11 yaml-cpp::yaml-cpp)
 
 # ---- HaptX SDK (only when building for Windows with MSVC/Wine) ----

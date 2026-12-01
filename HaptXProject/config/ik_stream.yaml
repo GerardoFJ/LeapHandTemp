@@ -1,0 +1,16 @@
+# ik_stream settings.
+#   start.sh --run ik_stream --run-config '-c /workspace/config/ik_stream.yaml'
+# Any key can also be given on the command line, which wins: --haptx.hand right
+
+haptx:
+  hand: both            # left | right | both
+
+ik:
+  method: alternate     # alternate | default
+  legacy_blend: true    # AlternateHandIk: blend in the legacy solver
+
+stream:
+  host: 127.0.0.1       # where leap_teleop runs
+  port: 9871
+  rate: 90              # frames per second, per glove
+  table: true           # live table (false: the SDK log instead)
