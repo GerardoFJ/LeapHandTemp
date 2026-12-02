@@ -48,6 +48,49 @@ struct HaptXConfig {
   }
 };
 
+// Whose hand the IK solves for (loadUserProfile()):
+//   dashboard  the user profile made in the Dashboard (its active user)
+//   hand       made here from two measurements of your hand -- no Dashboard
+//   size       the average hand for a glove size
+struct ProfileConfig {
+  std::string source = "dashboard";
+  float hand_length_mm = 0.0f;   // tip of the middle finger to the wrist crease
+  float hand_breadth_mm = 0.0f;  // across the index and pinky knuckles
+  std::string size = "medium";
+
+  void register_options(Options& o) {
+    o.add("profile.source", source, "Hand profile ['dashboard', 'hand', 'size']");
+    o.add("profile.hand_length_mm", hand_length_mm,
+          "source hand: middle fingertip to wrist crease [mm]");
+    o.add("profile.hand_breadth_mm", hand_breadth_mm,
+          "source hand: across the index and pinky knuckles [mm]");
+    o.add("profile.size", size, "source size: ['small', 'medium', 'large', 'extra_large']");
+  }
+
+  int process_options() {
+    if (source == "hand") {
+      // Wide limits, mainly to catch centimetres
+      if (hand_length_mm < 100.0f || hand_length_mm > 300.0f || hand_breadth_mm < 50.0f ||
+          hand_breadth_mm > 150.0f) {
+        printf("profile.source hand: set profile.hand_length_mm (100-300) and "
+               "profile.hand_breadth_mm (50-150) in mm, got %.1f and %.1f.\n",
+               hand_length_mm, hand_breadth_mm);
+        return 1;
+      }
+    } else if (source == "size") {
+      if (size != "small" && size != "medium" && size != "large" && size != "extra_large") {
+        printf("profile.size must be small, medium, large or extra_large, got '%s'.\n",
+               size.c_str());
+        return 1;
+      }
+    } else if (source != "dashboard") {
+      printf("profile.source must be dashboard, hand or size, got '%s'.\n", source.c_str());
+      return 1;
+    }
+    return 0;
+  }
+};
+
 // One glove: found on the Airpack by findGloves(), started by initGloves().
 struct GloveDevice {
   RelativeDirection side = RD_LEFT;
@@ -167,19 +210,44 @@ inline bool initGloves(std::vector<GloveDevice>* gloves) {
   return true;
 }
 
-// The Dashboard's active user profile: the hand geometry the IK uses. Without
-// one the IK falls back to a default hand, and the angles will be off for yours.
-inline UserProfile loadUserProfile() {
-  UserProfile profile;
-  if (auto username = UserProfileDatabase::getActiveUsername(); username) {
+// The hand geometry the IK fits the glove data to (ProfileConfig). Run after the
+// HaptxSystem is created.
+inline bool loadUserProfile(const ProfileConfig& config, UserProfile* profile) {
+  if (config.source == "hand") {
+    // The same two measurements the Dashboard asks for; the SDK extrapolates
+    // every finger bone from them.
+    if (!UserProfile::createFromBasicHandDims(config.hand_length_mm / 1000.0f,
+                                              config.hand_breadth_mm / 1000.0f, profile)) {
+      printf("Could not make a hand profile from %.0f x %.0f mm (profile.hand_length_mm x "
+             "profile.hand_breadth_mm).\n",
+             config.hand_length_mm, config.hand_breadth_mm);
+      return false;
+    }
+    profile->name = L"settings";
+    printf("Hand profile from the settings: %.0f mm long, %.0f mm wide.\n", config.hand_length_mm,
+           config.hand_breadth_mm);
+    return true;
+  }
+  if (config.source == "size") {
+    *profile = UserProfile(config.size);
+    printf("Hand profile: the average hand for a %s glove.\n", config.size.c_str());
+    return true;
+  }
+
+  // dashboard: the active user. Without one the IK falls back to an average
+  // hand, and the angles will be off for yours.
+  *profile = UserProfile();
+  if (auto username = UserProfileDatabase::getActiveUsername(); username && !username->empty()) {
     if (auto stored = UserProfileDatabase::getUserProfile(*username); stored) {
-      profile = *stored;
-      printf("Using the active user profile.\n");
+      *profile = *stored;
+      printf("Hand profile: the Dashboard's active user, %ls.\n", username->c_str());
     } else {
-      printf("No stored profile for the active user -- using a default hand.\n");
+      printf("No stored profile for the Dashboard's active user %ls -- using an average hand.\n",
+             username->c_str());
     }
   } else {
-    printf("No active user profile -- using a default hand. Create one in the Dashboard.\n");
+    printf("No active user in the Dashboard -- using an average hand. Create a user there, or\n"
+           "set profile.source: hand with your hand's measurements.\n");
   }
-  return profile;
+  return true;
 }

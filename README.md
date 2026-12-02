@@ -36,6 +36,12 @@ cp haptx-prefix.tar.gz sdk/
 
 ## 2. Run
 
+**Before running `./haptx`, turn on the Airpack, connect it over USB and plug
+in the gloves.** The USB devices are bound only once, when the container
+starts. Anything connected later isn't seen, and the Dashboard and the program
+can't connect to the gloves. If that happens, stop with Ctrl-C, check the
+connections and run `./haptx` again.
+
 ```bash
 ./haptx                                            # as set in haptx.yaml
 ./haptx run haptx.hand=right feedback.brakes=false # change settings for this run only
@@ -44,8 +50,13 @@ cp haptx-prefix.tar.gz sdk/
 
 Stop with **Ctrl-C**: the program releases the gloves on its way out.
 
-Create a user profile in the Dashboard first. Without one, the hand IK uses a
-default hand and the angles will be off.
+The hand IK needs your hand's size, or the angles will be off. The easiest
+way is two measurements in the program's settings, with no Dashboard profile
+needed (see [hand profile](#hand-profile)):
+
+```bash
+./haptx run profile.source=hand profile.hand_length_mm=190 profile.hand_breadth_mm=85
+```
 
 ### `haptx.yaml`
 
@@ -105,6 +116,10 @@ it stops the program.
 | `haptx.hand` | `both` | `left`, `right` or `both` |
 | `ik.method` | `alternate` | `alternate` or `default` |
 | `ik.legacy_blend` | `true` | alternate IK: blend in the legacy solver |
+| `profile.source` | `dashboard` | your hand: `dashboard`, `hand` or `size` (below) |
+| `profile.hand_length_mm` | `0` | `hand`: tip of the middle finger to the wrist crease [mm] |
+| `profile.hand_breadth_mm` | `0` | `hand`: across the index and pinky knuckles [mm] |
+| `profile.size` | `medium` | `size`: `small`, `medium`, `large` or `extra_large` |
 | `stream.host` | `127.0.0.1` | where the hand data goes |
 | `stream.port` | `9871` | |
 | `stream.rate` | `90` | frames per second, per glove |
@@ -132,6 +147,31 @@ Example, a gentle first try: tactors at half height, no brakes:
 ```bash
 ./haptx run feedback.brakes=false feedback.tactor_scale=0.5
 ```
+
+### Hand profile
+
+The IK fits the glove data to a hand of your size. `profile.source` says
+where that size comes from:
+
+| `profile.source` | the hand |
+|---|---|
+| `dashboard` | the active user in the HaptX Dashboard |
+| `hand` | built from `hand_length_mm` and `hand_breadth_mm` (the two measurements the Dashboard asks for) |
+| `size` | the average hand for a glove size (`profile.size`) |
+
+To stop using the Dashboard for this, measure your hand once and put it in
+the program's YAML file:
+
+```yaml
+profile:
+  source: hand
+  hand_length_mm: 190   # tip of the middle finger to the wrist crease
+  hand_breadth_mm: 85   # across the index and pinky knuckles
+```
+
+The program prints the hand it uses at startup. A user created in the
+Dashboard is lost when the container stops, because the container is
+recreated on every run, so `hand` is the setting that lasts.
 
 ## 5. ROS 2
 

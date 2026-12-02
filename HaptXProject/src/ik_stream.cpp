@@ -20,13 +20,15 @@ int main(int argc, char** argv) {
   Options opts("ik_stream");
   HaptXConfig haptx_config;
   IKConfig ik_config;
+  ProfileConfig profile_config;
   StreamConfig stream_config;
   haptx_config.register_options(opts);
   ik_config.register_options(opts);
+  profile_config.register_options(opts);
   stream_config.register_options(opts);
   opts.parse(argc, argv);
   if (haptx_config.process_options() || ik_config.process_options() ||
-      stream_config.process_options()) {
+      profile_config.process_options() || stream_config.process_options()) {
     return 1;
   }
 
@@ -46,7 +48,10 @@ int main(int argc, char** argv) {
     exitNow(1);
   }
   std::vector<Hand> hands = handsFrom(gloves);
-  const UserProfile profile = loadUserProfile();
+  UserProfile profile;
+  if (!loadUserProfile(profile_config, &profile)) {
+    exitNow(1);
+  }
 
   UdpSender sender;
   if (!sender.open(stream_config.host, stream_config.port)) {
